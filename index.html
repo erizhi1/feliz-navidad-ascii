@@ -42,6 +42,16 @@
   }
   .control-musica:hover { border-color: #ffd23f; color: #ffd23f; }
 
+  /* Reproductor de Spotify (cuando no hay mp3), abajo a la derecha */
+  #spotify-caja {
+    position: fixed; right: 12px; bottom: 12px; z-index: 10;
+    width: min(340px, calc(100vw - 24px)); height: 152px;
+    border-radius: 12px; overflow: hidden;
+    opacity: 0; pointer-events: none; transition: opacity .6s ease;
+  }
+  #spotify-caja.visible { opacity: 1; pointer-events: auto; }
+  #spotify-caja iframe { display: block; border: 0; }
+
   /* Capa inicial (los navegadores bloquean el autoplay de audio) */
   #capa {
     position: fixed; inset: 0; z-index: 50; cursor: default;
@@ -64,11 +74,11 @@
   <canvas id="brillo"></canvas>
 
   <div id="hud"></div>
-  <a class="control-musica" href="https://www.youtube.com/results?search_query=Wham!+Last+Christmas" target="_blank" rel="noopener">♪ Escuchar Last Christmas — Wham!</a>
+  <button id="boton-musica" class="control-musica">▶ Last Christmas — Wham!</button>
 
   <div id="capa"><button id="boton-abrir">[ 🎄 Abrir la Navidad ]</button></div>
 
-  
+  <div id="spotify-caja" data-uri="spotify:track:2FRnf9qhLbvw8fu4IBXx78" data-enlace="https://www.youtube.com/results?search_query=Wham!+Last+Christmas"><div id="spotify"></div></div>
 
 <script>
 (function () {
@@ -526,22 +536,75 @@
   requestAnimationFrame(cuadro);
 
   // ============================ Música y capa inicial ============================
+  // Dos fuentes posibles: el mp3 incrustado (<audio>) o el reproductor de Spotify.
   const audio = document.getElementById("musica");
-  const botonMusica = document.getElementById("boton-musica");
+  const cajaSpotify = document.getElementById("spotify-caja");
+  let botonMusica = document.getElementById("boton-musica");
+  let spotify = null, spotifyPendiente = false, spotifySonando = false;
 
-  function actualizarBotonMusica() {
-    if (botonMusica && audio) botonMusica.textContent = (audio.paused ? "▶ " : "❚❚ ") + "Last Christmas — Wham!";
+  const sonando = () => audio ? !audio.paused : spotifySonando;
+
+  function reproducir() {
+    if (audio) audio.play().catch(() => {});
+    else if (spotify) spotify.resume();
+    else spotifyPendiente = true;          // sonará cuando el reproductor esté listo
   }
-  if (botonMusica && audio) {
-    botonMusica.addEventListener("click", () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); });
+  function pausar() {
+    if (audio) audio.pause();
+    else if (spotify) spotify.pause();
+    else spotifyPendiente = false;
+  }
+  function actualizarBotonMusica() {
+    if (botonMusica) botonMusica.textContent = (sonando() ? "❚❚ " : "▶ ") + "Last Christmas — Wham!";
+  }
+
+  // Si Spotify no carga (sin internet, bloqueado, etc.), queda un enlace a YouTube
+  function usarEnlace() {
+    if (!cajaSpotify || !cajaSpotify.isConnected) return;
+    const enlace = document.createElement("a");
+    enlace.className = "control-musica"; enlace.target = "_blank"; enlace.rel = "noopener";
+    enlace.href = cajaSpotify.dataset.enlace;
+    enlace.textContent = "♪ Escuchar Last Christmas — Wham!";
+    if (botonMusica) botonMusica.replaceWith(enlace);
+    botonMusica = null;
+    cajaSpotify.remove();
+  }
+
+  if (botonMusica) {
+    botonMusica.addEventListener("click", () => {
+      if (cajaSpotify) cajaSpotify.classList.add("visible");
+      if (sonando()) pausar(); else reproducir();
+    });
+  }
+  if (audio) {
+    audio.volume = 0.7;
     audio.addEventListener("play", actualizarBotonMusica);
     audio.addEventListener("pause", actualizarBotonMusica);
-    actualizarBotonMusica();
   }
+  if (cajaSpotify) {
+    window.onSpotifyIframeApiReady = function (IFrameAPI) {
+      const opciones = { uri: cajaSpotify.dataset.uri, width: "100%", height: 152 };
+      IFrameAPI.createController(document.getElementById("spotify"), opciones, (control) => {
+        spotify = control;
+        control.addListener("playback_update", (e) => {
+          spotifySonando = !e.data.isPaused;
+          actualizarBotonMusica();
+        });
+        control.addListener("ready", () => { if (spotifyPendiente) control.play(); });
+      });
+    };
+    const api = document.createElement("script");
+    api.src = "https://open.spotify.com/embed/iframe-api/v1";
+    api.async = true;
+    api.onerror = usarEnlace;
+    document.head.appendChild(api);
+  }
+  actualizarBotonMusica();
 
   document.getElementById("boton-abrir").addEventListener("click", () => {
     document.getElementById("capa").classList.add("oculta");
-    if (audio) { audio.volume = 0.7; audio.play().catch(() => {}); }
+    if (cajaSpotify) cajaSpotify.classList.add("visible");
+    reproducir();
     if (inicio === null) inicio = performance.now();
   });
 })();
