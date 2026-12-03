@@ -16,7 +16,9 @@ Qué hace:
     * Nieve ASCII cayendo y un contador con rotación, luces, letras y fps.
     * Arrastra con el ratón para girar el árbol a mano.
     * Si encuentra un .mp3 (con prioridad para uno cuyo nombre contenga "christmas"),
-      lo incrusta como música de fondo. Ctrl+C cierra el servidor.
+      lo incrusta como música de fondo. Si no hay mp3, muestra el reproductor de Spotify
+      con la canción (así la página se puede publicar sin subir el archivo).
+    * Ctrl+C cierra el servidor.
 
 Requisitos:
     Python 3.8 o superior. Solo librería estándar.
@@ -34,6 +36,7 @@ import webbrowser
 HOST = "127.0.0.1"
 PUERTO_INICIAL = 8000
 ENLACE_YOUTUBE = "https://www.youtube.com/results?search_query=Wham!+Last+Christmas"
+URI_SPOTIFY = "spotify:track:2FRnf9qhLbvw8fu4IBXx78"   # Wham! - Last Christmas (1984)
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +86,16 @@ PLANTILLA_HTML = r"""<!DOCTYPE html>
     padding: 7px 12px; cursor: pointer; text-decoration: none;
   }
   .control-musica:hover { border-color: #ffd23f; color: #ffd23f; }
+
+  /* Reproductor de Spotify (cuando no hay mp3), abajo a la derecha */
+  #spotify-caja {
+    position: fixed; right: 12px; bottom: 12px; z-index: 10;
+    width: min(340px, calc(100vw - 24px)); height: 152px;
+    border-radius: 12px; overflow: hidden;
+    opacity: 0; pointer-events: none; transition: opacity .6s ease;
+  }
+  #spotify-caja.visible { opacity: 1; pointer-events: auto; }
+  #spotify-caja iframe { display: block; border: 0; }
 
   /* Capa inicial (los navegadores bloquean el autoplay de audio) */
   #capa {
@@ -568,22 +581,75 @@ PLANTILLA_HTML = r"""<!DOCTYPE html>
   requestAnimationFrame(cuadro);
 
   // ============================ Música y capa inicial ============================
+  // Dos fuentes posibles: el mp3 incrustado (<audio>) o el reproductor de Spotify.
   const audio = document.getElementById("musica");
-  const botonMusica = document.getElementById("boton-musica");
+  const cajaSpotify = document.getElementById("spotify-caja");
+  let botonMusica = document.getElementById("boton-musica");
+  let spotify = null, spotifyPendiente = false, spotifySonando = false;
 
-  function actualizarBotonMusica() {
-    if (botonMusica && audio) botonMusica.textContent = (audio.paused ? "▶ " : "❚❚ ") + "Last Christmas — Wham!";
+  const sonando = () => audio ? !audio.paused : spotifySonando;
+
+  function reproducir() {
+    if (audio) audio.play().catch(() => {});
+    else if (spotify) spotify.resume();
+    else spotifyPendiente = true;          // sonará cuando el reproductor esté listo
   }
-  if (botonMusica && audio) {
-    botonMusica.addEventListener("click", () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); });
+  function pausar() {
+    if (audio) audio.pause();
+    else if (spotify) spotify.pause();
+    else spotifyPendiente = false;
+  }
+  function actualizarBotonMusica() {
+    if (botonMusica) botonMusica.textContent = (sonando() ? "❚❚ " : "▶ ") + "Last Christmas — Wham!";
+  }
+
+  // Si Spotify no carga (sin internet, bloqueado, etc.), queda un enlace a YouTube
+  function usarEnlace() {
+    if (!cajaSpotify || !cajaSpotify.isConnected) return;
+    const enlace = document.createElement("a");
+    enlace.className = "control-musica"; enlace.target = "_blank"; enlace.rel = "noopener";
+    enlace.href = cajaSpotify.dataset.enlace;
+    enlace.textContent = "♪ Escuchar Last Christmas — Wham!";
+    if (botonMusica) botonMusica.replaceWith(enlace);
+    botonMusica = null;
+    cajaSpotify.remove();
+  }
+
+  if (botonMusica) {
+    botonMusica.addEventListener("click", () => {
+      if (cajaSpotify) cajaSpotify.classList.add("visible");
+      if (sonando()) pausar(); else reproducir();
+    });
+  }
+  if (audio) {
+    audio.volume = 0.7;
     audio.addEventListener("play", actualizarBotonMusica);
     audio.addEventListener("pause", actualizarBotonMusica);
-    actualizarBotonMusica();
   }
+  if (cajaSpotify) {
+    window.onSpotifyIframeApiReady = function (IFrameAPI) {
+      const opciones = { uri: cajaSpotify.dataset.uri, width: "100%", height: 152 };
+      IFrameAPI.createController(document.getElementById("spotify"), opciones, (control) => {
+        spotify = control;
+        control.addListener("playback_update", (e) => {
+          spotifySonando = !e.data.isPaused;
+          actualizarBotonMusica();
+        });
+        control.addListener("ready", () => { if (spotifyPendiente) control.play(); });
+      });
+    };
+    const api = document.createElement("script");
+    api.src = "https://open.spotify.com/embed/iframe-api/v1";
+    api.async = true;
+    api.onerror = usarEnlace;
+    document.head.appendChild(api);
+  }
+  actualizarBotonMusica();
 
   document.getElementById("boton-abrir").addEventListener("click", () => {
     document.getElementById("capa").classList.add("oculta");
-    if (audio) { audio.volume = 0.7; audio.play().catch(() => {}); }
+    if (cajaSpotify) cajaSpotify.classList.add("visible");
+    reproducir();
     if (inicio === null) inicio = performance.now();
   });
 })();
@@ -624,9 +690,10 @@ def construir_pagina(ruta_mp3):
         audio = f'<audio id="musica" loop preload="auto" src="data:audio/mpeg;base64,{datos}"></audio>'
         control = '<button id="boton-musica" class="control-musica">▶ Last Christmas — Wham!</button>'
     else:
-        audio = ""
-        control = (f'<a class="control-musica" href="{ENLACE_YOUTUBE}" target="_blank" '
-                   f'rel="noopener">♪ Escuchar Last Christmas — Wham!</a>')
+        # Sin mp3: reproductor de Spotify (con un enlace a YouTube de respaldo)
+        audio = (f'<div id="spotify-caja" data-uri="{URI_SPOTIFY}" data-enlace="{ENLACE_YOUTUBE}">'
+                 f'<div id="spotify"></div></div>')
+        control = '<button id="boton-musica" class="control-musica">▶ Last Christmas — Wham!</button>'
     html = PLANTILLA_HTML.replace("__CONTROL_MUSICA__", control).replace("__AUDIO__", audio)
     return html.encode("utf-8")
 
@@ -688,7 +755,7 @@ def main():
         print("🔇 No encontré ninguna canción .mp3, ¡pero la Navidad sigue en pie!")
         print("   Pon un archivo .mp3 junto a este script (mejor si su nombre contiene «christmas»),")
         print('   o pásalo como argumento:  python feliz_navidad_ascii.py "ruta/cancion.mp3"')
-        print("   Mientras tanto, la página mostrará un enlace para escucharla en YouTube. 🎶")
+        print("   Mientras tanto, la canción sonará desde el reproductor de Spotify. 🎶")
 
     pagina = construir_pagina(ruta_mp3)
     puerto = buscar_puerto_libre()
