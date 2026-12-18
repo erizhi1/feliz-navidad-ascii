@@ -758,13 +758,13 @@ __META__
     return letras;
   }
 
-  // ============================ Bucle principal (~30 fps) ============================
-  let inicio = null, ultimoCuadro = performance.now(), fps = 30, arrastrando = false;
+  // ============================ Bucle principal (~60 fps) ============================
+  let inicio = null, ultimoCuadro = performance.now(), fps = 60, arrastrando = false;
 
   function cuadro(ahora) {
     requestAnimationFrame(cuadro);
     const dt = (ahora - ultimoCuadro) / 1000;
-    if (dt < 1 / 31) return;
+    if (dt < 1 / 65) return;  // tope de 60 fps (con margen para el jitter)
     ultimoCuadro = ahora;
     fps = fps * 0.9 + (1 / dt) * 0.1;
     const paso = Math.min(dt, 0.1);
